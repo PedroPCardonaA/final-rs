@@ -42,9 +42,14 @@ pub struct SchemeLwe {
 }
 
 impl SchemeLwe {
-    /// Generate all keys with the given distributions.
-    pub fn new(config: &KeyConfig, mut rng: FheRng) -> Self {
-        let params = Params::lwe();
+    /// Generate all keys with the given distributions and the default (128-bit) parameters.
+    pub fn new(config: &KeyConfig, rng: FheRng) -> Self {
+        Self::with_params(config, Params::lwe(), rng)
+    }
+
+    /// Generate all keys with the given distributions and parameter set (`params.kind` must be `Lwe`).
+    pub fn with_params(config: &KeyConfig, params: Params, mut rng: FheRng) -> Self {
+        assert_eq!(params.kind, crate::params::BaseKind::Lwe, "wrong base scheme for these parameters");
         let fft = Fft::new();
         let sk = config.base_secret.sample(&mut rng, params.n);
         let sk_boot = NgsSecretKey::generate(config.boot_secret.as_ref(), &mut rng);

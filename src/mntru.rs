@@ -80,9 +80,14 @@ fn vec_times_matrix(g: &[i64], m: &[i32], n: usize, q: i64) -> Vec<i32> {
 }
 
 impl SchemeNtru {
-    /// Generate all keys with the given distributions.
-    pub fn new(config: &KeyConfig, mut rng: FheRng) -> Self {
-        let params = Params::ntru();
+    /// Generate all keys with the given distributions and the default (128-bit) parameters.
+    pub fn new(config: &KeyConfig, rng: FheRng) -> Self {
+        Self::with_params(config, Params::ntru(), rng)
+    }
+
+    /// Generate all keys with the given distributions and parameter set (`params.kind` must be `Ntru`).
+    pub fn with_params(config: &KeyConfig, params: Params, mut rng: FheRng) -> Self {
+        assert_eq!(params.kind, crate::params::BaseKind::Ntru, "wrong base scheme for these parameters");
         let (n, q) = (params.n, params.q);
         let fft = Fft::new();
         let sk = MntruSecretKey::generate(config.base_secret.as_ref(), n, q, &mut rng);
