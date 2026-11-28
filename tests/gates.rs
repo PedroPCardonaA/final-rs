@@ -1,4 +1,5 @@
-//! End-to-end correctness of the homomorphic gates (mirrors upstream `test.cpp`).
+//! End-to-end correctness of the homomorphic gates (mirrors upstream `test.cpp`), with the default
+//! 128-bit parameters ([`final_rs::ParamSet::Sec128`]).
 //!
 //! The number of trials per (gate, input) pair is `FINAL_TEST_TRIALS` (default 10); the composition
 //! chains run `20·FINAL_TEST_TRIALS` sequential gates, so every gate's output is fed back into a
@@ -22,10 +23,10 @@ const GATES: [Gate; 4] = [
 ];
 
 macro_rules! gate_suite {
-    ($name:ident, $scheme:ty, $ct:ty, $kind:expr, $seed:expr) => {
+    ($name:ident, $scheme:ty, $ct:ty, $config:expr, $seed:expr) => {
         #[test]
         fn $name() {
-            let s = <$scheme>::new(&KeyConfig::upstream($kind), seeded_rng($seed));
+            let s = <$scheme>::new(&$config, seeded_rng($seed));
             let apply = |g: &str, x: &$ct, y: &$ct| -> $ct {
                 match g {
                     "NAND" => s.nand(x, y),
@@ -72,5 +73,8 @@ macro_rules! gate_suite {
     };
 }
 
-gate_suite!(lwe_gates, SchemeLwe, LweCiphertext, BaseKind::Lwe, 1);
-gate_suite!(ntru_gates, SchemeNtru, MntruCiphertext, BaseKind::Ntru, 2);
+// Default (128-bit) parameters with the upstream key distribution and with the one described in the paper.
+gate_suite!(lwe_gates, SchemeLwe, LweCiphertext, KeyConfig::upstream(BaseKind::Lwe), 1);
+gate_suite!(ntru_gates, SchemeNtru, MntruCiphertext, KeyConfig::upstream(BaseKind::Ntru), 2);
+gate_suite!(lwe_gates_paper_dist, SchemeLwe, LweCiphertext, KeyConfig::paper(BaseKind::Lwe), 3);
+gate_suite!(ntru_gates_paper_dist, SchemeNtru, MntruCiphertext, KeyConfig::paper(BaseKind::Ntru), 4);
