@@ -33,6 +33,68 @@ distributions can be tried. Small deviations of the upstream code from the paper
 distribution, truncation in the modulus switch) are reproduced on purpose, and the paper's version is
 available through `KeyConfig::paper`.
 
+## Results compared with the paper
+
+These are my own measurements. The "Paper" values are copied from Tables 1–2 and the noise analysis of
+Bonte et al. (2022). Upstream C++ means the unmodified [KULeuven-COSIC/FINAL](https://github.com/KULeuven-COSIC/FINAL)
+code, rebuilt and run on the same machine as `final-rs`.
+
+**Setup:**
+- my machine: Intel Core Ultra 7 255H, one pinned core (`taskset`), Rust 1.100, GCC 16.2;
+- the paper's machine: 3.1 GHz Core i5, one core;
+- default key distribution (`KeyConfig::upstream`), 1000 NAND gates + bootstraps per scheme.
+
+### Exact quantities
+
+| Quantity | Paper LWE | final-rs LWE | Paper MNTRU | final-rs MNTRU |
+|---|---|---|---|---|
+| KSK / BSK size (MB) | 26.3 / 13 | 26.3 / 13.0 | 34.4 / 43 | 34.4 / 43.0 |
+| Mult. in R_Q per bootstrap | 3330 | 3330 | 11000 | 11000\* |
+| FFTs per bootstrap | 3940 | 3940 | 6300 | 6300\* |
+| Gate errors | – | 0 / 1000 | – | 0 / 1000 |
+
+\* Theoretical count. The counters measure 10986 / 6292 because coefficients that switch to 0 are
+skipped, exactly as the upstream code does.
+
+### Refreshed noise and failure probability
+
+The failure probability is `p_fail = erfc(q / (16 σ √2))`, the paper's bound.
+
+| | Paper log₂ σ | final-rs, 1000 gates (1 key set) | final-rs over key sets (500 gates each) | p_fail over key sets |
+|---|---|---|---|---|
+| LWE | 9.46 (p < 2⁻⁵²) | 9.54 | 9.43 – 9.56 (6 key sets) | 2⁻⁵⁴ … 2⁻⁴⁶ |
+| MNTRU | 9.85 (p < 2⁻⁶⁰) | 9.87 | 9.80 – 9.94 (4 key sets) | 2⁻⁶⁴ … 2⁻⁵⁴ |
+
+The noise matches the paper to within about 0.1 bit. σ varies between key sets by more than the
+sampling error, and `p_fail` is very steep in σ. So the paper's `p < 2⁻⁵²` for LWE holds for some key
+sets but not for all of them. With the distribution written in the paper (`--dist paper`, ternary with
+`P(0) = 1/2`), LWE gives log₂ σ = 9.31 – 9.37 and p_fail = 2⁻⁶³ … 2⁻⁵⁹ (3 key sets).
+
+### Time per NAND gate (gate + bootstrap)
+
+| | Paper | Upstream C++ (my machine) | final-rs (my machine) |
+|---|---|---|---|
+| TFHE (n = 630, N = 1024, ℓ = 3) | 66 ms | 32.4 ms (35.3 ms in a second run) | – |
+| FINAL, LWE | 48 ms | 28.2 ms | 18.3 ms |
+| FINAL, MNTRU | 92 ms | 52.7 ms | 34.0 ms |
+| MNTRU / LWE | 1.92 | 1.87 | 1.86 |
+| FINAL-LWE / TFHE | 0.73 | 0.87 | 0.52 – 0.57 |
+| FINAL-MNTRU / TFHE | 1.39 | 1.63 | 0.96 – 1.05 |
+
+**Notes on the timings:**
+- Absolute times are not comparable with the paper, because the CPUs differ.
+- The MNTRU/LWE ratio is reproduced.
+- FINAL's advantage over TFHE is smaller in my C++ runs than in the paper, and I have not identified
+  why. Candidates are the compiler, FFTW planning, the CPU, and run-to-run variance (TFHE alone
+  moved by about 9% between two runs).
+- `final-rs` is about 1.55× faster than the upstream C++ with identical operation counts. I attribute
+  this to `tfhe-fft`'s SIMD FFT.
+- The ratios to TFHE in the `final-rs` column compare the Rust code with TFHE's C++ code, so they are
+  only indicative.
+
+To reproduce, run `cargo run --release --example replicate -- --trials 1000` and `--seed N` for the
+key-set sweep. See [Usage](#usage).
+
 ## Dependencies
 
 | Crate | Used for |
