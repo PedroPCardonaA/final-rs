@@ -1,0 +1,33 @@
+[package]
+name = "final-rs"
+version = "0.1.0"
+edition = "2024"
+description = "Unofficial Rust port of FINAL (Bonte et al., ASIACRYPT 2022; ePrint 2022/074) for personal experimentation"
+license = "MIT"
+
+[dependencies]
+dyn-stack = "0.13"
+libm = "0.2.16"
+rand = "0.10.4"
+rand_chacha = "0.10.0"
+rand_distr = "0.6.0"
+tfhe-fft = "0.10.1"
+
+[dev-dependencies]
+criterion = "0.8.2"
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+
+# FHE key generation (800x800 matrix inverse, 7e9-MAC key-switching key) is far
+# too slow unoptimised, so tests are always built with optimisations.
+[profile.test]
+opt-level = 3
+
+[profile.dev]
+opt-level = 3
+
+[[bench]]
+name = "bootstrap"
+harness = false

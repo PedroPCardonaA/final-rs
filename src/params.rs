@@ -1,0 +1,173 @@
+//! Parameter sets of FINAL (Table 1 of ePrint 2022/074, `include/params.h` upstream).
+
+/// Ring degree of the NGS (bootstrapping) scheme: `R_Q = Z_Q[X]/(X^N + 1)`.
+pub const N: usize = 1024;
+/// `2N`, the modulus the base ciphertext is switched to before blind rotation.
+pub const N2: usize = 2 * N;
+/// Ciphertext modulus of the NGS scheme (prime, ≈ 2^19.8).
+pub const Q_BOOT: i64 = 912_829;
+/// Plaintext modulus.
+pub const T: i64 = 4;
+/// `⌊Q/(2t)⌋`, the test-vector amplitude used by the bootstrapping.
+pub const HALF_DELTA_BOOT: i64 = Q_BOOT / (2 * T);
+/// Decomposition base of the key-switching keys (fixed to 3 upstream).
+pub const B_KSK: i64 = 3;
+/// Standard deviation of the discrete Gaussian used for LWE errors.
+pub const E_STDEV: f64 = 4.39;
+
+/// Which hardness assumption the base scheme uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BaseKind {
+    /// Matrix-NTRU base scheme.
+    Ntru,
+    /// LWE base scheme.
+    Lwe,
+}
+
+/// Decomposition data for one block of external products (`(B_i, n_i)` in Table 1).
+#[derive(Clone, Copy, Debug)]
+pub struct BskBlock {
+    /// Decomposition base `B_i` (a power of two).
+    pub base: i64,
+    /// `log2(B_i)`.
+    pub log_base: u32,
+    /// Number `n_i` of base-scheme coefficients handled with this base.
+    pub count: usize,
+    /// Decomposition length `ℓ_i = ⌈log_{B_i} Q⌉`.
+    pub len: usize,
+}
+
+/// Parameters of a base scheme together with its bootstrapping.
+#[derive(Clone, Debug)]
+pub struct Params {
+    pub kind: BaseKind,
+    /// Base-scheme modulus `q` (prime, odd).
+    pub q: i64,
+    /// Base-scheme dimension `n`.
+    pub n: usize,
+    /// The two blocks of external products.
+    pub bsk: [BskBlock; 2],
+    /// Key-switching decomposition length `ℓ_ksk = ⌈log_3 q⌉`.
+    pub l_ksk: usize,
+    /// `⌊q/(2t)⌋`.
+    pub half_delta: i64,
+    /// `2⌊q/(2t)⌋ ≈ q/4`, the message scaling of fresh encryptions.
+    pub delta: i64,
+    pub nand_const: i64,
+    pub and_const: i64,
+    pub or_const: i64,
+}
+
+/// `⌈log_b(x)⌉` computed exactly as upstream does (through `f64` logarithms).
+fn ceil_log(x: i64, b: i64) -> usize {
+    ((x as f64).ln() / (b as f64).ln()).ceil() as usize
+}
+
+impl Params {
+    fn build(kind: BaseKind, q: i64, n: usize, counts: [usize; 2]) -> Self {
+        assert_eq!(counts[0] + counts[1], n);
+        let block = |base: i64, log_base: u32, count: usize| BskBlock {
+            base,
+            log_base,
+            count,
+            len: ceil_log(Q_BOOT, base),
+        };
+        let half_delta = q / (2 * T);
+        Params {
+            kind,
+            q,
+            n,
+            bsk: [block(8, 3, counts[0]), block(16, 4, counts[1])],
+            l_ksk: ceil_log(q, B_KSK),
+            half_delta,
+            delta: 2 * half_delta,
+            nand_const: 5 * half_delta,
+            and_const: half_delta,
+            or_const: 7 * half_delta,
+        }
+    }
+
+    /// LWE base scheme: `n = 610`, `q = 92683`, `(B1,n1) = (8,140)`, `(B2,n2) = (16,470)`.
+    pub fn lwe() -> Self {
+        Self::build(BaseKind::Lwe, 92_683, 610, [140, 470])
+    }
+
+    /// Matrix-NTRU base scheme: `n = 800`, `q = 131071`, `(B1,n1) = (8,750)`, `(B2,n2) = (16,50)`.
+    pub fn ntru() -> Self {
+        Self::build(BaseKind::Ntru, 131_071, 800, [750, 50])
+    }
+
+    /// Number of rows `N·ℓ_ksk` of a key-switching key.
+    pub fn ksk_rows(&self) -> usize {
+        N * self.l_ksk
+    }
+
+    /// Symmetric reduction modulo `q` into `[-(q-1)/2, (q-1)/2]`.
+    #[inline]
+    pub fn mod_q(&self, x: i64) -> i64 {
+        crate::ring::mod_sym(x, self.q)
+    }
+
+    /// Number of NGS vector ciphertexts (each of `ℓ_i` ring elements) in the bootstrapping key,
+    /// counted in ring elements.
+    pub fn bsk_ring_elements(&self) -> usize {
+        let per_coef = match self.kind {
+            BaseKind::Lwe => 1,
+            BaseKind::Ntru => 2,
+        };
+        self.bsk.iter().map(|b| per_coef * b.count * b.len).sum()
+    }
+
+    /// Bootstrapping-key size in bytes, counting 32 bits per coefficient as in the paper.
+    pub fn bsk_bytes(&self) -> usize {
+        self.bsk_ring_elements() * N * 4
+    }
+
+    /// Key-switching-key size in bytes, counting 32 bits per coefficient as in the paper.
+    pub fn ksk_bytes(&self) -> usize {
+        let cols = match self.kind {
+            BaseKind::Lwe => self.n + 1,
+            BaseKind::Ntru => self.n,
+        };
+        self.ksk_rows() * cols * 4
+    }
+
+    /// Theoretical number of products in `R_Q` (Hadamard products in the FFT domain) per bootstrap.
+    pub fn ring_mults_per_bootstrap(&self) -> usize {
+        // LWE: ℓ products per external product. MNTRU: ℓ more to build `bsk⁺ − X^{-c}·bsk⁻`.
+        self.bsk_ring_elements()
+    }
+
+    /// Theoretical number of FFTs (forward + inverse) per bootstrap: `Σ n_i (ℓ_i + 1)`.
+    pub fn ffts_per_bootstrap(&self) -> usize {
+        self.bsk.iter().map(|b| b.count * (b.len + 1)).sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table1_derived_values() {
+        for p in [Params::lwe(), Params::ntru()] {
+            assert_eq!(p.bsk[0].len, 7);
+            assert_eq!(p.bsk[1].len, 5);
+            assert_eq!(p.l_ksk, 11);
+        }
+    }
+
+    #[test]
+    fn table2_counts() {
+        let (l, m) = (Params::lwe(), Params::ntru());
+        assert_eq!(l.ring_mults_per_bootstrap(), 3330);
+        assert_eq!(l.ffts_per_bootstrap(), 3940);
+        assert_eq!(m.ring_mults_per_bootstrap(), 11000);
+        assert_eq!(m.ffts_per_bootstrap(), 6300);
+        let mib = |b: usize| b as f64 / (1024.0 * 1024.0);
+        assert!((mib(l.bsk_bytes()) - 13.0).abs() < 0.05);
+        assert!((mib(l.ksk_bytes()) - 26.3).abs() < 0.05);
+        assert!((mib(m.bsk_bytes()) - 43.0).abs() < 0.05);
+        assert!((mib(m.ksk_bytes()) - 34.4).abs() < 0.05);
+    }
+}
