@@ -1,4 +1,12 @@
-//! Parameter sets of FINAL (Table 1 of ePrint 2022/074, `include/params.h` upstream).
+//! Parameter sets of FINAL.
+//!
+//! Two families are provided (see [`ParamSet`]):
+//! * [`ParamSet::Final2022`]: Table 1 of ePrint 2022/074 (`include/params.h` upstream), kept to replicate the paper.
+//! * [`ParamSet::Sec128`] (default): the same moduli with a larger base dimension `n`, so that every key
+//!   distribution offered by [`crate::KeyConfig`] reaches at least 128 bits under current estimators.
+//!
+//! Only `n` (and the block split of the bootstrapping key) differs between the two families. `q`, `N`, `Q`,
+//! the key-switching base and the LWE error width are identical, so the NGS accumulator is unchanged.
 
 /// Ring degree of the NGS (bootstrapping) scheme: `R_Q = Z_Q[X]/(X^N + 1)`.
 pub const N: usize = 1024;
@@ -24,8 +32,41 @@ pub enum BaseKind {
     Lwe,
 }
 
+/// Which family of parameters to use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParamSet {
+    /// Table 1 of the FINAL paper: LWE `n = 610`, MNTRU `n = 800`.
+    ///
+    /// Below 128 bits with current estimators:
+    /// * LWE: dual-hybrid 2^118.6 (lattice-estimator, native cost) and BDD 124.4 (FINAL's cost model).
+    /// * MNTRU with the paper's ternary distribution `P(0) = 1/2`: 127.2 (NTRUFatigue, DSD).
+    Final2022,
+    /// 128-bit sets (default): LWE `n = 680`, MNTRU `n = 820`; see [`Params::lwe_sec128`] and [`Params::ntru_sec128`].
+    #[default]
+    Sec128,
+}
+
+impl ParamSet {
+    /// Short name, as accepted by the examples' `--params` flag.
+    pub fn name(self) -> &'static str {
+        match self {
+            ParamSet::Final2022 => "final2022",
+            ParamSet::Sec128 => "sec128",
+        }
+    }
+
+    /// Parse a name produced by [`ParamSet::name`].
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s {
+            "final2022" => Some(ParamSet::Final2022),
+            "sec128" => Some(ParamSet::Sec128),
+            _ => None,
+        }
+    }
+}
+
 /// Decomposition data for one block of external products (`(B_i, n_i)` in Table 1).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BskBlock {
     /// Decomposition base `B_i` (a power of two).
     pub base: i64,
@@ -38,7 +79,7 @@ pub struct BskBlock {
 }
 
 /// Parameters of a base scheme together with its bootstrapping.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Params {
     pub kind: BaseKind,
     /// Base-scheme modulus `q` (prime, odd).
@@ -87,14 +128,56 @@ impl Params {
         }
     }
 
-    /// LWE base scheme: `n = 610`, `q = 92683`, `(B1,n1) = (8,140)`, `(B2,n2) = (16,470)`.
+    /// Parameters of the given base scheme and family.
+    pub fn for_kind(kind: BaseKind, set: ParamSet) -> Self {
+        match (kind, set) {
+            (BaseKind::Lwe, ParamSet::Final2022) => Self::lwe_final2022(),
+            (BaseKind::Lwe, ParamSet::Sec128) => Self::lwe_sec128(),
+            (BaseKind::Ntru, ParamSet::Final2022) => Self::ntru_final2022(),
+            (BaseKind::Ntru, ParamSet::Sec128) => Self::ntru_sec128(),
+        }
+    }
+
+    /// Default LWE parameters ([`ParamSet::Sec128`]).
     pub fn lwe() -> Self {
+        Self::lwe_sec128()
+    }
+
+    /// Default MNTRU parameters ([`ParamSet::Sec128`]).
+    pub fn ntru() -> Self {
+        Self::ntru_sec128()
+    }
+
+    /// LWE, Table 1 of the paper: `n = 610`, `q = 92683`, `(B1,n1) = (8,140)`, `(B2,n2) = (16,470)`.
+    pub fn lwe_final2022() -> Self {
         Self::build(BaseKind::Lwe, 92_683, 610, [140, 470])
     }
 
-    /// Matrix-NTRU base scheme: `n = 800`, `q = 131071`, `(B1,n1) = (8,750)`, `(B2,n2) = (16,50)`.
-    pub fn ntru() -> Self {
+    /// Matrix-NTRU, Table 1 of the paper: `n = 800`, `q = 131071`, `(B1,n1) = (8,750)`, `(B2,n2) = (16,50)`.
+    pub fn ntru_final2022() -> Self {
         Self::build(BaseKind::Ntru, 131_071, 800, [750, 50])
+    }
+
+    /// LWE, 128-bit set: `n = 680`, `q = 92683`, `σ = 4.39`, binary secret, `(B1,n1) = (8,210)`, `(B2,n2) = (16,470)`.
+    ///
+    /// The 70 extra coefficients use the finer base `B = 8`, which keeps the refreshed noise at the level of
+    /// Table 1 (putting them in the `B = 16` block is 4% cheaper but adds about 0.07 bit to log2 σ).
+    ///
+    /// lattice-estimator, minimum over all attacks: 2^131.2 (dual-hybrid, native cost) and
+    /// 138.9 (BDD, FINAL's cost model `0.292β + 16.4 + log2(8d)`). `n = 660` gives 2^127.7.
+    pub fn lwe_sec128() -> Self {
+        Self::build(BaseKind::Lwe, 92_683, 680, [210, 470])
+    }
+
+    /// Matrix-NTRU, 128-bit set: `n = 820`, `q = 131071`, `(B1,n1) = (8,770)`, `(B2,n2) = (16,50)`.
+    ///
+    /// As for LWE, the 20 extra coefficients use `B = 8` to keep the noise at the Table 1 level.
+    ///
+    /// Dense-sublattice discovery is the cheapest attack. With the paper's ternary distribution (`P(0) = 1/2`):
+    /// 131.4 (NTRUFatigue) and 133.1 / 136.2 (lattice-estimator, native / FINAL's cost model).
+    /// With uniform ternary keys: 139.0 / 142.5 (lattice-estimator).
+    pub fn ntru_sec128() -> Self {
+        Self::build(BaseKind::Ntru, 131_071, 820, [770, 50])
     }
 
     /// Number of rows `N·ℓ_ksk` of a key-switching key.
@@ -150,7 +233,7 @@ mod tests {
 
     #[test]
     fn table1_derived_values() {
-        for p in [Params::lwe(), Params::ntru()] {
+        for p in [Params::lwe_final2022(), Params::ntru_final2022(), Params::lwe_sec128(), Params::ntru_sec128()] {
             assert_eq!(p.bsk[0].len, 7);
             assert_eq!(p.bsk[1].len, 5);
             assert_eq!(p.l_ksk, 11);
@@ -159,7 +242,7 @@ mod tests {
 
     #[test]
     fn table2_counts() {
-        let (l, m) = (Params::lwe(), Params::ntru());
+        let (l, m) = (Params::lwe_final2022(), Params::ntru_final2022());
         assert_eq!(l.ring_mults_per_bootstrap(), 3330);
         assert_eq!(l.ffts_per_bootstrap(), 3940);
         assert_eq!(m.ring_mults_per_bootstrap(), 11000);
@@ -169,5 +252,21 @@ mod tests {
         assert!((mib(l.ksk_bytes()) - 26.3).abs() < 0.05);
         assert!((mib(m.bsk_bytes()) - 43.0).abs() < 0.05);
         assert!((mib(m.ksk_bytes()) - 34.4).abs() < 0.05);
+    }
+
+    #[test]
+    fn sec128_counts() {
+        let (l, m) = (Params::lwe_sec128(), Params::ntru_sec128());
+        assert_eq!((l.n, l.q, m.n, m.q), (680, 92_683, 820, 131_071));
+        assert_eq!(l.ring_mults_per_bootstrap(), 3820);
+        assert_eq!(l.ffts_per_bootstrap(), 4500);
+        assert_eq!(m.ring_mults_per_bootstrap(), 11280);
+        assert_eq!(m.ffts_per_bootstrap(), 6460);
+        assert_eq!(l.ksk_rows(), 11264);
+        assert_eq!(Params::lwe(), l);
+        assert_eq!(Params::ntru(), m);
+        for set in [ParamSet::Final2022, ParamSet::Sec128] {
+            assert_eq!(ParamSet::from_name(set.name()), Some(set));
+        }
     }
 }
