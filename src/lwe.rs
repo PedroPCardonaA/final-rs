@@ -30,11 +30,11 @@ pub struct LweKsk {
 /// All keys of the LWE-based FINAL scheme.
 pub struct SchemeLwe {
     pub params: Params,
-    sk: Vec<i32>,
-    sk_boot: NgsSecretKey,
-    ksk: LweKsk,
+    pub(crate) sk: Vec<i32>,
+    pub(crate) sk_boot: NgsSecretKey,
+    pub(crate) ksk: LweKsk,
     /// `bsk[block][i]` encrypts `s_{offset(block)+i}`.
-    bsk: [Vec<NgsVector>; 2],
+    pub(crate) bsk: [Vec<NgsVector>; 2],
     lwe_stdev: f64,
     pub fft: Fft,
     rng: RefCell<FheRng>,
@@ -153,6 +153,14 @@ impl SchemeLwe {
     /// Bootstrap (upstream `SchemeLWE::bootstrap`): blind rotation with the binary CMux,
     /// then modulus switching `Q → q` and key switching.
     pub fn bootstrap(&self, ct: &LweCiphertext) -> LweCiphertext {
+        let acc = self.blind_rotate(ct, None);
+        let acc_q = finalize_accumulator(&acc, &self.params);
+        self.key_switch(&acc_q)
+    }
+
+    /// Blind rotation of [`SchemeLwe::bootstrap`]: the accumulator modulo `Q` before the final
+    /// rounding. If `after_block0` is given, it receives the accumulator after the first BSK block.
+    pub(crate) fn blind_rotate(&self, ct: &LweCiphertext, mut after_block0: Option<&mut Vec<i32>>) -> Vec<i32> {
         let p = &self.params;
         let q = p.q;
         let n2 = N2 as i64;
@@ -182,9 +190,11 @@ impl SchemeLwe {
                 add_assign_mod(&mut acc, &prod);
             }
             offset += blk.count;
+            if let Some(snap) = after_block0.take() {
+                snap.clone_from(&acc);
+            }
         }
-        let acc_q = finalize_accumulator(&acc, p);
-        self.key_switch(&acc_q)
+        acc
     }
 
     fn add(&self, x: &LweCiphertext, y: &LweCiphertext) -> LweCiphertext {
@@ -204,8 +214,13 @@ impl SchemeLwe {
         }
     }
 
+    /// The ciphertext that NAND bootstraps: `nand_const − x − y`.
+    pub fn nand_input(&self, x: &LweCiphertext, y: &LweCiphertext) -> LweCiphertext {
+        self.const_minus(self.params.nand_const, &self.add(x, y))
+    }
+
     pub fn nand(&self, x: &LweCiphertext, y: &LweCiphertext) -> LweCiphertext {
-        self.bootstrap(&self.const_minus(self.params.nand_const, &self.add(x, y)))
+        self.bootstrap(&self.nand_input(x, y))
     }
     pub fn and(&self, x: &LweCiphertext, y: &LweCiphertext) -> LweCiphertext {
         self.bootstrap(&self.const_minus(self.params.and_const, &self.add(x, y)))

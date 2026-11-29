@@ -33,6 +33,7 @@ pub mod fft;
 pub mod lwe;
 pub mod mntru;
 pub mod ngs;
+pub mod noise_split;
 pub mod params;
 pub mod ring;
 pub mod sampler;

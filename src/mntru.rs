@@ -48,13 +48,13 @@ impl MntruSecretKey {
 /// All keys of the MNTRU-based FINAL scheme.
 pub struct SchemeNtru {
     pub params: Params,
-    sk: MntruSecretKey,
-    f0: Vec<i32>,
-    sk_boot: NgsSecretKey,
+    pub(crate) sk: MntruSecretKey,
+    pub(crate) f0: Vec<i32>,
+    pub(crate) sk_boot: NgsSecretKey,
     /// `N·ℓ_ksk × n`, row-major: `(G + P·e₀ᵀ)·F⁻¹`.
-    ksk: Vec<i32>,
+    pub(crate) ksk: Vec<i32>,
     /// `bsk[block][i] = [Enc([F_i0 = 1]), Enc([F_i0 = −1])]`.
-    bsk: [Vec<[NgsVector; 2]>; 2],
+    pub(crate) bsk: [Vec<[NgsVector; 2]>; 2],
     noise: Arc<dyn KeyDistribution>,
     ct_nand: MntruCiphertext,
     ct_and: MntruCiphertext,
@@ -206,6 +206,14 @@ impl SchemeNtru {
     /// Bootstrap (upstream `SchemeNTRU::bootstrap`) using the ternary CMux
     /// `ACC += ((X^c − 1)·ACC) ⊡ (bsk⁺ − X^{−c}·bsk⁻)`.
     pub fn bootstrap(&self, ct: &MntruCiphertext) -> MntruCiphertext {
+        let acc = self.blind_rotate(ct, None);
+        let acc_q = finalize_accumulator(&acc, &self.params);
+        self.key_switch(&acc_q)
+    }
+
+    /// Blind rotation of [`SchemeNtru::bootstrap`]: the accumulator modulo `Q` before the final
+    /// rounding. If `after_block0` is given, it receives the accumulator after the first BSK block.
+    pub(crate) fn blind_rotate(&self, ct: &MntruCiphertext, mut after_block0: Option<&mut Vec<i32>>) -> Vec<i32> {
         let p = &self.params;
         let n2 = N2 as i64;
         let hd = HALF_DELTA_BOOT as i32;
@@ -235,9 +243,11 @@ impl SchemeNtru {
                 add_assign_mod(&mut acc, &prod);
             }
             offset += blk.count;
+            if let Some(snap) = after_block0.take() {
+                snap.clone_from(&acc);
+            }
         }
-        let acc_q = finalize_accumulator(&acc, p);
-        self.key_switch(&acc_q)
+        acc
     }
 
     fn sub(&self, x: &MntruCiphertext, y: &MntruCiphertext) -> MntruCiphertext {
@@ -250,8 +260,13 @@ impl SchemeNtru {
         MntruCiphertext(x.0.iter().zip(&y.0).map(|(&u, &v)| p.mod_q(u as i64 + v as i64) as i32).collect())
     }
 
+    /// The ciphertext that NAND bootstraps: `ct_nand − x − y`.
+    pub fn nand_input(&self, x: &MntruCiphertext, y: &MntruCiphertext) -> MntruCiphertext {
+        self.sub(&self.sub(&self.ct_nand, x), y)
+    }
+
     pub fn nand(&self, x: &MntruCiphertext, y: &MntruCiphertext) -> MntruCiphertext {
-        self.bootstrap(&self.sub(&self.sub(&self.ct_nand, x), y))
+        self.bootstrap(&self.nand_input(x, y))
     }
     pub fn and(&self, x: &MntruCiphertext, y: &MntruCiphertext) -> MntruCiphertext {
         self.bootstrap(&self.sub(&self.sub(&self.ct_and, x), y))
