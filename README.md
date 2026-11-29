@@ -155,25 +155,25 @@ To reproduce, run `cargo run --release --example noise_split -- --keys 4 --trial
 
 ### Time per NAND gate (gate + bootstrap)
 
-| | Paper | Upstream C++ (my machine) | final-rs (my machine) |
-|---|---|---|---|
-| TFHE (n = 630, N = 1024, ℓ = 3) | 66 ms | 32.4 ms (35.3 ms in a second run) | – |
-| FINAL, LWE | 48 ms | 28.2 ms | 18.3 ms |
-| FINAL, MNTRU | 92 ms | 52.7 ms | 34.0 ms |
-| MNTRU / LWE | 1.92 | 1.87 | 1.86 |
-| FINAL-LWE / TFHE | 0.73 | 0.87 | 0.52 – 0.57 |
-| FINAL-MNTRU / TFHE | 1.39 | 1.63 | 0.96 – 1.05 |
+Median [IQR] over 10 interleaved rounds × 300 gates. Each run is a fresh process pinned to one P-core; the order is shuffled
+every round, and the clock is fixed at 2.0 GHz with turbo off. Ratios are computed per round.
+
+| | Paper (3.1 GHz) | Upstream C++ (my machine) | final-rs, Table 1 | final-rs, 128-bit |
+|---|---|---|---|---|
+| TFHE (n = 630, N = 1024, ℓ = 3) | 66 ms | 36.4 ms [36.3, 36.5] | – | – |
+| FINAL, LWE | 48 ms | 32.9 ms [32.0, 33.8] | 18.2 ms [18.2, 18.3] | 20.6 ms |
+| FINAL, MNTRU | 92 ms | 61.6 ms [59.4, 61.7] | 33.7 ms [33.6, 33.7] | 33.9 ms |
+| MNTRU / LWE | 1.92 | 1.87 | 1.85 | 1.65 |
+| FINAL-LWE / TFHE | 0.73 | 0.90 [0.88, 0.93] | 0.50 | – |
+| FINAL-MNTRU / TFHE | 1.39 | 1.69 [1.63, 1.70] | 0.93 | – |
 
 **Notes on the timings:**
 - Absolute times are not comparable with the paper, because the CPUs differ.
 - The MNTRU/LWE ratio is reproduced.
-- FINAL's advantage over TFHE is smaller in my C++ runs than in the paper, and I have not identified
-  why. Candidates are the compiler, FFTW planning, the CPU, and run-to-run variance (TFHE alone
-  moved by about 9% between two runs).
-- `final-rs` is about 1.55× faster than the upstream C++ with identical operation counts. I attribute
-  this to `tfhe-fft`'s SIMD FFT.
-- The ratios to TFHE in the `final-rs` column compare the Rust code with TFHE's C++ code, so they are
-  only indicative.
+- Run-to-run variance is small: the coefficient of variation is 0.2–1.6% for final-rs, 0.3% for TFHE and 3–3.6% for
+  the C++ FINAL code. So the smaller FINAL-vs-TFHE lead in my C++ runs is systematic (CPU, compiler, FFTW planning), not noise.
+- `final-rs` is about 1.8× faster than the upstream C++ with identical operation counts. I attribute this to `tfhe-fft`'s SIMD FFT.
+- The ratios to TFHE in the `final-rs` column compare the Rust code with TFHE's C++ code, so they are only indicative.
 
 To reproduce, run `cargo run --release --example replicate -- --trials 1000` and `--seed N` for the
 key-set sweep. See [Usage](#usage).
