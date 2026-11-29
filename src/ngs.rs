@@ -6,7 +6,9 @@
 //! * external product `c ⊡ C = Σ_j g⁻¹(c)_j · C_j`, which costs `ℓ` ring products.
 
 use crate::fft::{Fft, FourierPoly};
-use crate::params::{N, Q_BOOT, T};
+use crate::params::{N, T};
+#[cfg(test)]
+use crate::params::Q_BOOT;
 use crate::ring::{mod_sym, poly_inverse_negacyclic};
 use crate::sampler::{FheRng, KeyDistribution};
 
@@ -15,19 +17,22 @@ use crate::sampler::{FheRng, KeyDistribution};
 pub struct NgsSecretKey {
     pub f: Vec<i32>,
     pub f_inv: Vec<i32>,
+    /// The modulus `Q`.
+    pub q: i64,
 }
 
 impl NgsSecretKey {
-    /// Sample `f′` from `dist` until `f = 1 + t·f′` is invertible (upstream `get_invertible_vector`).
-    pub fn generate(dist: &dyn KeyDistribution, rng: &mut FheRng) -> Self {
+    /// Sample `f′` from `dist` until `f = 1 + t·f′` is invertible modulo `q` (upstream `get_invertible_vector`).
+    pub fn generate(dist: &dyn KeyDistribution, rng: &mut FheRng, q: i64) -> Self {
         loop {
             let mut f: Vec<i32> = dist.sample(rng, N).into_iter().map(|x| x * T as i32).collect();
             f[0] += 1;
             let f64v: Vec<i64> = f.iter().map(|&x| x as i64).collect();
-            if let Some(inv) = poly_inverse_negacyclic(&f64v, Q_BOOT) {
+            if let Some(inv) = poly_inverse_negacyclic(&f64v, q) {
                 return NgsSecretKey {
                     f,
                     f_inv: inv.into_iter().map(|x| x as i32).collect(),
+                    q,
                 };
             }
         }
@@ -61,7 +66,7 @@ pub fn encrypt_vector(
             fft.inverse(&mut coeffs, &mut prod);
             coeffs[0] += gadget;
             for (r, &c) in reduced.iter_mut().zip(&coeffs) {
-                *r = mod_sym(c, Q_BOOT) as i32;
+                *r = mod_sym(c, sk.q) as i32;
             }
             gadget *= base;
             fft.forward_new(&reduced)
@@ -98,7 +103,7 @@ impl Default for ExtProdScratch {
     }
 }
 
-/// External product `c ⊡ C`, written into `res` reduced modulo `Q`.
+/// External product `c ⊡ C`, written into `res` reduced modulo `q` (the NGS modulus `Q`).
 ///
 /// `c` must be in symmetric representation. The signed digit decomposition in base `2^log_base` is
 /// the one in upstream `external_product`: digits lie in `[-B/2, B/2]` and are computed on `|c|`
@@ -108,6 +113,7 @@ pub fn external_product(
     c: &[i32],
     ct: &[FourierPoly],
     log_base: u32,
+    q: i64,
     fft: &Fft,
     s: &mut ExtProdScratch,
 ) {
@@ -138,13 +144,13 @@ pub fn external_product(
     debug_assert!(s.abs.iter().all(|&a| a == 0), "decomposition length too short");
     fft.inverse(&mut s.out, &mut s.acc_fft);
     for (r, &v) in res.iter_mut().zip(&s.out) {
-        *r = mod_sym(v, Q_BOOT) as i32;
+        *r = mod_sym(v, q) as i32;
     }
 }
 
 /// `f·c` modulo `Q`: the NGS decryption numerator (`g + Δ·f·u`); used in tests and noise analysis.
 pub fn times_secret(c: &[i32], sk: &NgsSecretKey, fft: &Fft) -> Vec<i32> {
-    fft.mul_mod(c, &sk.f, Q_BOOT)
+    fft.mul_mod(c, &sk.f, sk.q)
 }
 
 #[cfg(test)]
@@ -156,7 +162,7 @@ mod tests {
     fn key_inverse_is_correct() {
         let fft = Fft::new();
         let mut rng = seeded_rng(10);
-        let sk = NgsSecretKey::generate(&UniformTernary, &mut rng);
+        let sk = NgsSecretKey::generate(&UniformTernary, &mut rng, Q_BOOT);
         let one = fft.mul_mod(&sk.f, &sk.f_inv, Q_BOOT);
         assert_eq!(one[0], 1);
         assert!(one[1..].iter().all(|&x| x == 0));
@@ -167,14 +173,14 @@ mod tests {
     fn external_product_multiplies_by_message() {
         let fft = Fft::new();
         let mut rng = seeded_rng(11);
-        let sk = NgsSecretKey::generate(&UniformTernary, &mut rng);
+        let sk = NgsSecretKey::generate(&UniformTernary, &mut rng, Q_BOOT);
         let c: Vec<i32> = (0..N).map(|_| uniform_mod(&mut rng, Q_BOOT) as i32).collect();
         let mut s = ExtProdScratch::new();
         for (base, log_b, len) in [(8i64, 3u32, 7usize), (16, 4, 5)] {
             for m in [0i64, 1] {
                 let ct = encrypt_vector(m, base, len, &sk, &UniformTernary, &mut rng, &fft);
                 let mut res = vec![0i32; N];
-                external_product(&mut res, &c, &ct, log_b, &fft, &mut s);
+                external_product(&mut res, &c, &ct, log_b, Q_BOOT, &fft, &mut s);
                 // f·(res − m·c) = Σ digits·g_j must be small: ≤ ℓ·N·(B/2) in the worst case
                 let diff: Vec<i32> = res
                     .iter()

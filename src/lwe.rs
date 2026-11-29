@@ -8,7 +8,7 @@ use crate::bootstrap::{
 };
 use crate::fft::Fft;
 use crate::ngs::{ExtProdScratch, NgsSecretKey, NgsVector, encrypt_vector, external_product};
-use crate::params::{HALF_DELTA_BOOT, N, N2, Params, T};
+use crate::params::{N, N2, Params, T};
 use crate::ring::switch_truncate;
 use crate::sampler::{FheRng, KeyConfig, gaussian, uniform_mod};
 
@@ -52,7 +52,7 @@ impl SchemeLwe {
         assert_eq!(params.kind, crate::params::BaseKind::Lwe, "wrong base scheme for these parameters");
         let fft = Fft::new();
         let sk = config.base_secret.sample(&mut rng, params.n);
-        let sk_boot = NgsSecretKey::generate(config.boot_secret.as_ref(), &mut rng);
+        let sk_boot = NgsSecretKey::generate(config.boot_secret.as_ref(), &mut rng, params.q_boot);
 
         // key-switching key: b = −⟨A_r, s⟩ + P[r] + e
         let rows = params.ksk_rows();
@@ -168,7 +168,7 @@ impl SchemeLwe {
 
         // acc = ⌊Q/2t⌋ · X^{N/2 + b} · (1 + X + … + X^{N−1}) as a plain (noiseless) NGS ciphertext
         let (b_pow, b_sign) = normalize_exponent(N as i64 / 2 + b);
-        let hd = HALF_DELTA_BOOT as i32;
+        let hd = self.params.half_delta_boot as i32;
         let mut acc: Vec<i32> = (0..N)
             .map(|i| if (i < b_pow) == (b_sign == 1) { -hd } else { hd })
             .collect();
@@ -185,9 +185,9 @@ impl SchemeLwe {
                 }
                 let (k, sign) = normalize_exponent(c);
                 // acc += ((X^c − 1)·acc) ⊡ bsk_i
-                rotate_minus_one(&mut tmp, &acc, k, sign);
-                external_product(&mut prod, &tmp, key, blk.log_base, &self.fft, scratch);
-                add_assign_mod(&mut acc, &prod);
+                rotate_minus_one(&mut tmp, &acc, k, sign, self.params.q_boot);
+                external_product(&mut prod, &tmp, key, blk.log_base, self.params.q_boot, &self.fft, scratch);
+                add_assign_mod(&mut acc, &prod, self.params.q_boot);
             }
             offset += blk.count;
             if let Some(snap) = after_block0.take() {

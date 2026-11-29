@@ -191,14 +191,17 @@ mod tests {
     fn matches_schoolbook_negacyclic_product() {
         let fft = Fft::new();
         let mut rng = seeded_rng(5);
-        for _ in 0..5 {
-            let a: Vec<i32> = (0..N).map(|_| uniform_mod(&mut rng, Q_BOOT) as i32).collect();
-            let b: Vec<i32> = (0..N).map(|_| rng.random_range(-8..=8)).collect();
-            let got = fft.mul_mod(&a, &b, Q_BOOT);
-            let a64: Vec<i64> = a.iter().map(|&x| x as i64).collect();
-            let b64: Vec<i64> = b.iter().map(|&x| x as i64).collect();
-            let want = negacyclic_mul_naive(&a64, &b64, Q_BOOT);
-            assert!(got.iter().zip(&want).all(|(&g, &w)| g as i64 == w));
+        // the predefined NGS modulus and the largest prime below 2^21 (custom parameter sets)
+        for q in [Q_BOOT, 2_097_143] {
+            for _ in 0..5 {
+                let a: Vec<i32> = (0..N).map(|_| uniform_mod(&mut rng, q) as i32).collect();
+                let b: Vec<i32> = (0..N).map(|_| rng.random_range(-8..=8)).collect();
+                let got = fft.mul_mod(&a, &b, q);
+                let a64: Vec<i64> = a.iter().map(|&x| x as i64).collect();
+                let b64: Vec<i64> = b.iter().map(|&x| x as i64).collect();
+                let want = negacyclic_mul_naive(&a64, &b64, q);
+                assert!(got.iter().zip(&want).all(|(&g, &w)| g as i64 == w));
+            }
         }
     }
 

@@ -13,14 +13,14 @@ use final_rs::{KeyConfig, SchemeLwe, SchemeNtru};
 fn external_products(c: &mut Criterion) {
     let fft = Fft::new();
     let mut rng = seeded_rng(1);
-    let sk = NgsSecretKey::generate(&UniformTernary, &mut rng);
+    let sk = NgsSecretKey::generate(&UniformTernary, &mut rng, Q_BOOT);
     let acc: Vec<i32> = (0..N).map(|_| uniform_mod(&mut rng, Q_BOOT) as i32).collect();
     let mut scratch = ExtProdScratch::new();
     let mut out = vec![0i32; N];
     for (base, log_b, len) in [(8i64, 3u32, 7usize), (16, 4, 5)] {
         let ct = encrypt_vector(1, base, len, &sk, &UniformTernary, &mut rng, &fft);
         c.bench_function(&format!("external product B={base} l={len}"), |b| {
-            b.iter(|| external_product(&mut out, black_box(&acc), &ct, log_b, &fft, &mut scratch))
+            b.iter(|| external_product(&mut out, black_box(&acc), &ct, log_b, Q_BOOT, &fft, &mut scratch))
         });
     }
 }

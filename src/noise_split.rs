@@ -24,7 +24,7 @@
 use crate::bootstrap::{NoiseStats, add_assign_mod, decompose_ksk, gadget_first_column, normalize_exponent, rotate_minus_one};
 use crate::lwe::{LweCiphertext, SchemeLwe};
 use crate::mntru::{MntruCiphertext, SchemeNtru};
-use crate::params::{HALF_DELTA_BOOT, N, N2, Params, Q_BOOT, T};
+use crate::params::{N, N2, Params, T};
 use crate::ring::{mod_sym, switch_round, switch_truncate};
 
 /// Noise of one bootstrap, split by source (in units of the base modulus `q`).
@@ -68,11 +68,11 @@ fn sym_real(x: f64, m: f64) -> f64 {
 }
 
 /// `X^c · a` modulo `(X^N + 1, Q)`.
-fn rotate(a: &[i32], c: i64) -> Vec<i32> {
+fn rotate(a: &[i32], c: i64, big_q: i64) -> Vec<i32> {
     let (k, sign) = normalize_exponent(c);
     let mut out = vec![0i32; N];
-    rotate_minus_one(&mut out, a, k, sign);
-    add_assign_mod(&mut out, a);
+    rotate_minus_one(&mut out, a, k, sign, big_q);
+    add_assign_mod(&mut out, a, big_q);
     out
 }
 
@@ -80,8 +80,8 @@ fn dot(a: &[i32], v: &[i64]) -> i64 {
     a.iter().zip(v).map(|(&x, &y)| x as i64 * y).sum()
 }
 
-fn diff_mod_q_boot(a: &[i32], b: &[i32]) -> Vec<i32> {
-    a.iter().zip(b).map(|(&x, &y)| mod_sym(x as i64 - y as i64, Q_BOOT) as i32).collect()
+fn diff_mod_q_boot(a: &[i32], b: &[i32], big_q: i64) -> Vec<i32> {
+    a.iter().zip(b).map(|(&x, &y)| mod_sym(x as i64 - y as i64, big_q) as i32).collect()
 }
 
 /// Precomputed secret-dependent data shared by both variants.
@@ -120,32 +120,35 @@ impl Core {
 
     fn split(&self, tr: &Trace) -> NoiseSplit {
         let p = &self.params;
-        let (q, qf, big_q) = (p.q, p.q as f64, Q_BOOT as f64);
+        let (q, qf, big_q) = (p.q, p.q as f64, p.q_boot as f64);
+        let (bq, hd64) = (p.q_boot, p.half_delta_boot);
         let scale = qf / big_q;
-        let hd = HALF_DELTA_BOOT as i32;
+        let hd = hd64 as i32;
+        // f = 1 + t·f′ and 2t·⌊Q/2t⌋ = Q − (Q mod 2t): the test vector leaves a term (Q mod 2t)·(q/Q)·Σ v(f′)
+        let q_rem = (bq - 2 * T * hd64) as f64;
 
         // clear replay of the blind rotation
         let (b_pow, b_sign) = normalize_exponent(N as i64 / 2 + tr.b_tilde);
         let acc0: Vec<i32> = (0..N).map(|i| if (i < b_pow) == (b_sign == 1) { -hd } else { hd }).collect();
-        let star_mid = rotate(&acc0, tr.rot[0]);
-        let star = rotate(&star_mid, tr.rot[1]);
+        let star_mid = rotate(&acc0, tr.rot[0], bq);
+        let star = rotate(&star_mid, tr.rot[1], bq);
 
         // blind-rotation noise, per block
-        let e_mid = diff_mod_q_boot(tr.acc_mid, &star_mid);
-        let e_all = diff_mod_q_boot(tr.acc, &star);
-        let br0 = mod_sym(dot(&rotate(&e_mid, tr.rot[1]), &self.vf), Q_BOOT);
-        let br_all = mod_sym(dot(&e_all, &self.vf), Q_BOOT);
-        let br1 = mod_sym(br_all - br0, Q_BOOT);
+        let e_mid = diff_mod_q_boot(tr.acc_mid, &star_mid, bq);
+        let e_all = diff_mod_q_boot(tr.acc, &star, bq);
+        let br0 = mod_sym(dot(&rotate(&e_mid, tr.rot[1], bq), &self.vf), bq);
+        let br_all = mod_sym(dot(&e_all, &self.vf), bq);
+        let br1 = mod_sym(br_all - br0, bq);
 
         // message and f′ terms of the noiseless accumulator
         let in_i: Vec<bool> = star.iter().map(|&x| x + hd != 0).collect();
-        let enc = scale * (2 * HALF_DELTA_BOOT) as f64 * in_i[0] as i64 as f64 - (p.delta * tr.m_out) as f64;
+        let enc = scale * (2 * hd64) as f64 * in_i[0] as i64 as f64 - (p.delta * tr.m_out) as f64;
         let t_sum: i64 = in_i.iter().zip(&self.vfp).filter(|(b, _)| **b).map(|(_, &v)| v).sum();
-        let fprime = -5.0 * scale * t_sum as f64;
+        let fprime = -q_rem * scale * t_sum as f64;
 
         // rounding Q → q, then key switching
-        let v: Vec<i64> = tr.acc.iter().map(|&a| mod_sym(a as i64 + HALF_DELTA_BOOT, Q_BOOT)).collect();
-        let acc_q: Vec<i32> = v.iter().map(|&x| switch_round(x, Q_BOOT, q) as i32).collect();
+        let v: Vec<i64> = tr.acc.iter().map(|&a| mod_sym(a as i64 + hd64, bq)).collect();
+        let acc_q: Vec<i32> = v.iter().map(|&x| switch_round(x, bq, q) as i32).collect();
         let r: Vec<f64> = v.iter().zip(&acc_q).map(|(&x, &y)| y as f64 - x as f64 * scale).collect();
         let ms1 = r[0];
         let ms_fprime = T as f64 * r.iter().zip(&self.vfp).map(|(&x, &y)| x * y as f64).sum::<f64>();

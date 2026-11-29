@@ -13,7 +13,7 @@ use crate::bootstrap::{
 };
 use crate::fft::{Fft, FourierPoly};
 use crate::ngs::{ExtProdScratch, NgsSecretKey, NgsVector, encrypt_vector, external_product};
-use crate::params::{HALF_DELTA_BOOT, N, N2, Params, T};
+use crate::params::{N, N2, Params, T};
 use crate::ring::{matrix_inverse_mod, switch_truncate};
 use crate::sampler::{FheRng, KeyConfig, KeyDistribution};
 
@@ -92,7 +92,7 @@ impl SchemeNtru {
         let fft = Fft::new();
         let sk = MntruSecretKey::generate(config.base_secret.as_ref(), n, q, &mut rng);
         let f0 = sk.first_column();
-        let sk_boot = NgsSecretKey::generate(config.boot_secret.as_ref(), &mut rng);
+        let sk_boot = NgsSecretKey::generate(config.boot_secret.as_ref(), &mut rng, params.q_boot);
 
         // key-switching key K = (G + P·e₀ᵀ)·F⁻¹, G ternary noise
         let pf0 = gadget_first_column(&sk_boot.f, params.l_ksk);
@@ -216,7 +216,7 @@ impl SchemeNtru {
     pub(crate) fn blind_rotate(&self, ct: &MntruCiphertext, mut after_block0: Option<&mut Vec<i32>>) -> Vec<i32> {
         let p = &self.params;
         let n2 = N2 as i64;
-        let hd = HALF_DELTA_BOOT as i32;
+        let hd = self.params.half_delta_boot as i32;
         // acc = ⌊Q/2t⌋·(−1, …, −1, 1, …, 1) (N/2 of each)
         let mut acc: Vec<i32> = (0..N).map(|i| if i < N / 2 { -hd } else { hd }).collect();
 
@@ -238,9 +238,9 @@ impl SchemeNtru {
                 for ((m, pos), neg) in mux.iter_mut().zip(bk_pos).zip(bk_neg) {
                     self.fft.add_mul(m, pos, neg, minus_x_neg_c);
                 }
-                rotate_minus_one(&mut tmp, &acc, k, sign);
-                external_product(&mut prod, &tmp, mux, blk.log_base, &self.fft, scratch);
-                add_assign_mod(&mut acc, &prod);
+                rotate_minus_one(&mut tmp, &acc, k, sign, self.params.q_boot);
+                external_product(&mut prod, &tmp, mux, blk.log_base, self.params.q_boot, &self.fft, scratch);
+                add_assign_mod(&mut acc, &prod, self.params.q_boot);
             }
             offset += blk.count;
             if let Some(snap) = after_block0.take() {

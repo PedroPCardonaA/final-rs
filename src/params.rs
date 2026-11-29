@@ -12,11 +12,12 @@
 pub const N: usize = 1024;
 /// `2N`, the modulus the base ciphertext is switched to before blind rotation.
 pub const N2: usize = 2 * N;
-/// Ciphertext modulus of the NGS scheme (prime, ≈ 2^19.8).
+/// Ciphertext modulus of the NGS scheme in the predefined parameter sets (prime, ≈ 2^19.8).
+/// Custom sets ([`Params::custom`]) may use another modulus: code should read [`Params::q_boot`].
 pub const Q_BOOT: i64 = 912_829;
 /// Plaintext modulus.
 pub const T: i64 = 4;
-/// `⌊Q/(2t)⌋`, the test-vector amplitude used by the bootstrapping.
+/// `⌊Q/(2t)⌋`, the test-vector amplitude used by the bootstrapping (for [`Q_BOOT`]; see [`Params::half_delta_boot`]).
 pub const HALF_DELTA_BOOT: i64 = Q_BOOT / (2 * T);
 /// Decomposition base of the key-switching keys (fixed to 3 upstream).
 pub const B_KSK: i64 = 3;
@@ -86,6 +87,10 @@ pub struct Params {
     pub q: i64,
     /// Base-scheme dimension `n`.
     pub n: usize,
+    /// NGS (bootstrapping) modulus `Q` (odd; prime in the predefined sets).
+    pub q_boot: i64,
+    /// `⌊Q/(2t)⌋`, the test-vector amplitude.
+    pub half_delta_boot: i64,
     /// The two blocks of external products.
     pub bsk: [BskBlock; 2],
     /// Key-switching decomposition length `ℓ_ksk = ⌈log_3 q⌉`.
@@ -106,19 +111,30 @@ fn ceil_log(x: i64, b: i64) -> usize {
 
 impl Params {
     fn build(kind: BaseKind, q: i64, n: usize, counts: [usize; 2]) -> Self {
-        assert_eq!(counts[0] + counts[1], n);
-        let block = |base: i64, log_base: u32, count: usize| BskBlock {
-            base,
-            log_base,
-            count,
-            len: ceil_log(Q_BOOT, base),
+        Self::custom(kind, q, n, Q_BOOT, [(3, counts[0]), (4, counts[1])])
+    }
+
+    /// Parameters with a chosen NGS modulus `q_boot` and two bootstrapping-key blocks `[(log2 B_1, n_1), (log2 B_2, n_2)]`
+    /// (`n_1 + n_2 = n`; a block may be empty). The predefined sets are `custom(kind, q, n, Q_BOOT, [(3, n_1), (4, n_2)])`.
+    ///
+    /// The `f64` FFT is exact while an external product stays below `2^52`: `ℓ·N·(B/2)·(Q/2)`, e.g. `≈ 2^35` for
+    /// `Q < 2^21` and `B ≤ 16`. Security of a custom set is the caller's responsibility.
+    pub fn custom(kind: BaseKind, q: i64, n: usize, q_boot: i64, blocks: [(u32, usize); 2]) -> Self {
+        assert_eq!(blocks[0].1 + blocks[1].1, n, "block sizes must add up to n");
+        assert!(q_boot % 2 == 1 && q_boot > 2 * T, "the NGS modulus must be odd and larger than 2t");
+        assert!(q_boot < 1 << 30, "the NGS modulus must fit in i32 arithmetic");
+        let block = |log_base: u32, count: usize| {
+            let base = 1i64 << log_base;
+            BskBlock { base, log_base, count, len: ceil_log(q_boot, base) }
         };
         let half_delta = q / (2 * T);
         Params {
             kind,
             q,
             n,
-            bsk: [block(8, 3, counts[0]), block(16, 4, counts[1])],
+            q_boot,
+            half_delta_boot: q_boot / (2 * T),
+            bsk: [block(blocks[0].0, blocks[0].1), block(blocks[1].0, blocks[1].1)],
             l_ksk: ceil_log(q, B_KSK),
             half_delta,
             delta: 2 * half_delta,
@@ -268,5 +284,16 @@ mod tests {
         for set in [ParamSet::Final2022, ParamSet::Sec128] {
             assert_eq!(ParamSet::from_name(set.name()), Some(set));
         }
+    }
+
+    #[test]
+    fn custom_matches_predefined_and_other_moduli() {
+        assert_eq!(Params::custom(BaseKind::Lwe, 92_683, 680, Q_BOOT, [(3, 210), (4, 470)]), Params::lwe_sec128());
+        assert_eq!(Params::custom(BaseKind::Ntru, 131_071, 800, Q_BOOT, [(3, 750), (4, 50)]), Params::ntru_final2022());
+        assert_eq!((Params::lwe().q_boot, Params::lwe().half_delta_boot), (Q_BOOT, HALF_DELTA_BOOT));
+        let p = Params::custom(BaseKind::Lwe, 92_683, 680, 2_097_143, [(2, 340), (3, 340)]);
+        assert_eq!((p.bsk[0].base, p.bsk[0].len, p.bsk[1].base, p.bsk[1].len), (4, 11, 8, 7));
+        assert_eq!(p.half_delta_boot, 2_097_143 / 8);
+        assert_eq!(p.ffts_per_bootstrap(), 340 * 12 + 340 * 8);
     }
 }

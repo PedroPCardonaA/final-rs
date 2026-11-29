@@ -1,6 +1,8 @@
 //! Building blocks shared by the LWE and MNTRU bootstrapping procedures.
 
-use crate::params::{B_KSK, HALF_DELTA_BOOT, N, N2, Params, Q_BOOT};
+use crate::params::{B_KSK, N, N2, Params};
+#[cfg(test)]
+use crate::params::Q_BOOT;
 use crate::ring::{mod_sym, switch_round};
 
 /// Split an exponent `c ∈ Z_{2N}` into `(k, sign)` with `X^c = sign·X^k` and `0 ≤ k < N`.
@@ -15,10 +17,10 @@ pub fn normalize_exponent(c: i64) -> (usize, i32) {
     (c, sign)
 }
 
-/// `out = sign·X^k·acc − acc` modulo `Q` (upstream "acc * (X^coef − 1)").
+/// `out = sign·X^k·acc − acc` modulo `q` (the NGS modulus; upstream "acc * (X^coef − 1)").
 #[inline]
-pub fn rotate_minus_one(out: &mut [i32], acc: &[i32], k: usize, sign: i32) {
-    let q = Q_BOOT as i32;
+pub fn rotate_minus_one(out: &mut [i32], acc: &[i32], k: usize, sign: i32, q: i64) {
+    let q = q as i32;
     let half = q / 2;
     let red = |x: i32| {
         if x > half {
@@ -38,10 +40,10 @@ pub fn rotate_minus_one(out: &mut [i32], acc: &[i32], k: usize, sign: i32) {
     }
 }
 
-/// Add `rhs` to `acc` modulo `Q`.
+/// Add `rhs` to `acc` modulo `q` (the NGS modulus).
 #[inline]
-pub fn add_assign_mod(acc: &mut [i32], rhs: &[i32]) {
-    let q = Q_BOOT as i32;
+pub fn add_assign_mod(acc: &mut [i32], rhs: &[i32], q: i64) {
+    let q = q as i32;
     let half = q / 2;
     for (a, &r) in acc.iter_mut().zip(rhs) {
         let s = *a + r;
@@ -59,8 +61,8 @@ pub fn add_assign_mod(acc: &mut [i32], rhs: &[i32]) {
 pub fn finalize_accumulator(acc: &[i32], p: &Params) -> Vec<i32> {
     acc.iter()
         .map(|&a| {
-            let v = mod_sym(a as i64 + HALF_DELTA_BOOT, Q_BOOT);
-            switch_round(v, Q_BOOT, p.q) as i32
+            let v = mod_sym(a as i64 + p.half_delta_boot, p.q_boot);
+            switch_round(v, p.q_boot, p.q) as i32
         })
         .collect()
 }
@@ -144,7 +146,7 @@ mod tests {
         let mut out = vec![0; N];
         for (c, (k, s)) in [(3i64, (3usize, 1)), (N as i64 + 5, (5, -1)), (-1, (N - 1, -1))] {
             assert_eq!(normalize_exponent(c), (k, s));
-            rotate_minus_one(&mut out, &acc, k, s);
+            rotate_minus_one(&mut out, &acc, k, s, Q_BOOT);
             // coefficient i of X^c·acc
             for i in 0..N {
                 let src = (i as i64 - c).rem_euclid(2 * N as i64) as usize;
