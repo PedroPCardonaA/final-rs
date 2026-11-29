@@ -126,6 +126,33 @@ sampling error, and `p_fail` is very steep in σ. So the paper's `p < 2⁻⁵²`
 sets but not for all of them. With the distribution written in the paper (`--dist paper`, ternary with
 `P(0) = 1/2`), LWE gives log₂ σ = 9.31 – 9.37 and p_fail = 2⁻⁶³ … 2⁻⁵⁹ (3 key sets).
 
+### Noise by source
+
+`src/noise_split.rs` decomposes the noise of every refreshed ciphertext exactly, using the secret keys
+(the identity holds to about 1e-9; see the module documentation for the formulas). The run below covers
+4 key sets × 500 chained NAND gates at the 128-bit parameters, with upstream key distributions:
+
+| Source | LWE log₂ σ (share of variance) | MNTRU log₂ σ (share) |
+|---|---|---|
+| BSK noise `g_j`, `B = 8` block | 7.79 (9%) | 9.74 (83%) |
+| BSK noise `g_j`, `B = 16` block | 9.19 (64%) | 8.56 (16%) |
+| KSK error | 8.56 (27%) | 6.06 (0.5%) |
+| rounding `Q → q`, times `t·f′` | 4.91 (0.2%) | 4.93 (0.1%) |
+| `f′` through the test vector, rounding times 1, encoding offset | < 4 (0%) | < 4 (0%) |
+| **total (measured)** | **9.52** | **9.86** |
+
+- The blind rotation dominates. In LWE it is mostly the 470 coefficients of the `B = 16` block; in MNTRU,
+  the 770 coefficients of the `B = 8` block, whose ternary CMux doubles the noise per coefficient.
+- The KSK error is a quarter of the LWE noise (Gaussian errors), but negligible for MNTRU (ternary noise).
+- `f′` matters only through the rounding `Q → q`, which is negligible. Sparser keys (`--dist paper`) lower σ
+  through the BSK noise `g_j`: LWE 9.35, MNTRU 9.68.
+- Failure is decided at the input of the next bootstrap. There, the noise of two refreshed inputs adds up with the
+  error of the switch `q → 2N`, which is not small: 2^8.9 (LWE) and 2^9.8 (MNTRU). A Gaussian estimate
+  on the measured input-side error gives `p_fail` ≈ 2⁻⁶³ (LWE) and 2⁻⁷⁶ (MNTRU). FINAL's
+  `erfc(q/(16σ√2))` gives 2⁻⁴⁸ and 2⁻⁵⁹, so the paper's formula is conservative.
+
+To reproduce, run `cargo run --release --example noise_split -- --keys 4 --trials 500 [--dist paper]`.
+
 ### Time per NAND gate (gate + bootstrap)
 
 | | Paper | Upstream C++ (my machine) | final-rs (my machine) |
@@ -180,6 +207,7 @@ The crate itself contains no `unsafe`. `tfhe-fft` uses `unsafe` internally for i
 | `src/ngs.rs` | NGS keys, vector encryption, external product | `keygen.cpp` (`enc_ngs`), `lwehe.cpp` |
 | `src/bootstrap.rs` | rotation, accumulator finalisation, key-switch helpers, noise stats | – |
 | `src/experiment.rs` | `GateScheme` trait + NAND timing/noise harness used by the examples | – |
+| `src/noise_split.rs` | exact split of the refreshed noise by source, input-side failure margin | – |
 | `src/lwe.rs` | LWE base scheme, KSK/BSK, bootstrap, gates | `lwehe.cpp`, `keygen.cpp` |
 | `src/mntru.rs` | MNTRU base scheme, ternary CMux bootstrap, gates | `ntruhe.cpp`, `keygen.cpp` |
 | `scripts/security_128.sage` | security estimates of both parameter sets (lattice-estimator + NTRUFatigue) | – |
@@ -201,6 +229,9 @@ LATTICE_ESTIMATOR=../lattice-estimator NTRU_FATIGUE=../NTRUFatigue sage scripts/
 
 # full-NTRU vs mixed FINAL with emulated naively summed keys from P parties (experiment only; --params, default sec128)
 taskset -c 0 cargo run --release --example compare -- --parties 1,2,4,8,16 --trials 300
+
+# noise split by source (BSK, KSK, rounding, f′) and input-side failure margin
+cargo run --release --example noise_split -- --keys 4 --trials 500   # --dist paper, --params, --scheme
 
 taskset -c 0 cargo bench                # criterion: external products and NAND gates
 ```
