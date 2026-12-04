@@ -24,7 +24,7 @@ pub fn seeded_rng(seed: u64) -> FheRng {
 
 /// A distribution of small integer vectors used for secret keys or NTRU noise polynomials.
 ///
-/// This is the hook for the research in `RESEARCH_PLAN.md`: every place where FINAL samples
+/// Every place where FINAL samples
 /// `f′`, `F`, `s`, or a ternary noise vector `g` goes through one of these.
 pub trait KeyDistribution: Send + Sync {
     /// Sample a vector of `len` coefficients.
@@ -90,7 +90,7 @@ impl KeyDistribution for Binary {
 }
 
 /// Sparse ternary with **exactly** `h` nonzero coefficients, uniform positions and signs:
-/// the CKKS-style "HWT" distribution. Not used in Phase 1; provided for Phase 2 experiments.
+/// the "HWT" distribution. Not used by the predefined configurations.
 #[derive(Clone, Copy, Debug)]
 pub struct FixedWeightTernary {
     pub h: usize,
@@ -110,32 +110,6 @@ impl KeyDistribution for FixedWeightTernary {
     }
     fn variance(&self, len: usize) -> f64 {
         self.h as f64 / len as f64
-    }
-}
-
-/// Sum of `parties` independent samples of `share`: what a naive additive DKG produces when every
-/// party contributes its own share of a secret or noise term (variance `parties · var(share)`).
-#[derive(Clone)]
-pub struct SumOfShares {
-    pub parties: usize,
-    pub share: Arc<dyn KeyDistribution>,
-}
-
-impl KeyDistribution for SumOfShares {
-    fn sample(&self, rng: &mut FheRng, len: usize) -> Vec<i32> {
-        let mut acc = vec![0i32; len];
-        for _ in 0..self.parties {
-            for (a, x) in acc.iter_mut().zip(self.share.sample(rng, len)) {
-                *a += x;
-            }
-        }
-        acc
-    }
-    fn name(&self) -> String {
-        format!("sum of {} × {}", self.parties, self.share.name())
-    }
-    fn variance(&self, len: usize) -> f64 {
-        self.parties as f64 * self.share.variance(len)
     }
 }
 
@@ -196,32 +170,6 @@ impl KeyConfig {
             lwe_stdev: crate::params::E_STDEV,
         }
     }
-
-    /// Emulation of the keys produced by a naive additive DKG among `parties` parties.
-    ///
-    /// Every party contributes a uniform-ternary share of `f′` and of each NTRU noise term, and a
-    /// Gaussian share of each LWE error, so these become sums of `parties` samples
-    /// (`f = 1 + t·Σ f′ᵢ` is still resampled until invertible). The base secrets `s` (binary) and `F` (ternary)
-    /// keep their single-key distribution: the binary/ternary CMux needs it, so a threshold scheme must
-    /// produce them with a prescribed distribution (approach 2 in RESEARCH_PLAN.md §2.4).
-    /// `parties = 1` is identical to [`KeyConfig::upstream`].
-    pub fn threshold_emulated(kind: crate::params::BaseKind, parties: usize) -> Self {
-        assert!(parties >= 1);
-        let sum = || -> Arc<dyn KeyDistribution> {
-            if parties == 1 {
-                Arc::new(UniformTernary)
-            } else {
-                Arc::new(SumOfShares { parties, share: Arc::new(UniformTernary) })
-            }
-        };
-        KeyConfig {
-            boot_secret: sum(),
-            ngs_noise: sum(),
-            mntru_noise: sum(),
-            lwe_stdev: crate::params::E_STDEV * (parties as f64).sqrt(),
-            ..Self::upstream(kind)
-        }
-    }
 }
 
 #[cfg(test)]
@@ -235,19 +183,6 @@ mod tests {
             let v = FixedWeightTernary { h }.sample(&mut rng, 1024);
             assert_eq!(v.iter().filter(|&&x| x != 0).count(), h);
             assert!(v.iter().all(|&x| (-1..=1).contains(&x)));
-        }
-    }
-
-    #[test]
-    fn sum_of_shares_variance() {
-        let mut rng = seeded_rng(5);
-        let n = 200_000;
-        for parties in [1, 4, 16] {
-            let d = SumOfShares { parties, share: Arc::new(UniformTernary) };
-            let v = d.sample(&mut rng, n);
-            let m2 = v.iter().map(|&x| (x * x) as f64).sum::<f64>() / n as f64;
-            assert!((m2 / d.variance(n) - 1.0).abs() < 0.02, "P={parties}: {m2}");
-            assert!(v.iter().all(|x| x.unsigned_abs() as usize <= parties));
         }
     }
 
