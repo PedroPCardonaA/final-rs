@@ -78,3 +78,34 @@ gate_suite!(lwe_gates, SchemeLwe, LweCiphertext, KeyConfig::upstream(BaseKind::L
 gate_suite!(ntru_gates, SchemeNtru, MntruCiphertext, KeyConfig::upstream(BaseKind::Ntru), 2);
 gate_suite!(lwe_gates_paper_dist, SchemeLwe, LweCiphertext, KeyConfig::paper(BaseKind::Lwe), 3);
 gate_suite!(ntru_gates_paper_dist, SchemeNtru, MntruCiphertext, KeyConfig::paper(BaseKind::Ntru), 4);
+
+/// Custom parameter sets (`Params::custom`): another NGS modulus (the largest prime below `2^21`) and an
+/// empty second block. A short chain of gates, every output fed back into a bootstrap.
+#[test]
+fn custom_params_gates() {
+    use final_rs::Params;
+    const Q_21: i64 = 2_097_143;
+    let lwe = [
+        Params::custom(BaseKind::Lwe, 92_683, 680, Q_21, [(3, 210), (4, 470)]),
+        Params::custom(BaseKind::Lwe, 92_683, 680, final_rs::params::Q_BOOT, [(3, 680), (4, 0)]),
+    ];
+    for (i, p) in lwe.into_iter().enumerate() {
+        let s = SchemeLwe::with_params(&KeyConfig::upstream(BaseKind::Lwe), p, seeded_rng(20 + i as u64));
+        chain(|m| s.encrypt(m), |x, y| s.nand(x, y), |c| s.decrypt(c));
+    }
+    let p = Params::custom(BaseKind::Ntru, 131_071, 820, Q_21, [(3, 770), (4, 50)]);
+    let s = SchemeNtru::with_params(&KeyConfig::upstream(BaseKind::Ntru), p, seeded_rng(30));
+    chain(|m| s.encrypt(m), |x, y| s.nand(x, y), |c| s.decrypt(c));
+}
+
+fn chain<C>(enc: impl Fn(i64) -> C, nand: impl Fn(&C, &C) -> C, dec: impl Fn(&C) -> i64) {
+    let mut rng = seeded_rng(99);
+    let mut m = 1i64;
+    let mut ct = enc(m);
+    for step in 0..10 * trials() {
+        let b = rng.random_range(0..=1i64);
+        ct = nand(&ct, &enc(b));
+        m = 1 - (m & b);
+        assert_eq!(dec(&ct), m, "step {step}");
+    }
+}
