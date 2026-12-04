@@ -1,7 +1,7 @@
 # final-rs
 
 > **Personal experimentation only.** This is an unofficial, independent Rust port of FINAL, written
-> for my own further experiments (key distributions, noise, threshold variants). It is **not** the
+> for my own further experiments (key distributions, noise). It is **not** the
 > reference implementation. It is not affiliated with or endorsed by the FINAL authors or KU Leuven,
 > has not been audited, and must not be used to protect real data.
 
@@ -227,9 +227,6 @@ taskset -c 0 cargo run --release --example replicate -- --params sec128 --trials
 # security estimates (Sage; clone lattice-estimator and NTRUFatigue first)
 LATTICE_ESTIMATOR=../lattice-estimator NTRU_FATIGUE=../NTRUFatigue sage scripts/security_128.sage sec128
 
-# full-NTRU vs mixed FINAL with emulated naively summed keys from P parties (experiment only; --params, default sec128)
-taskset -c 0 cargo run --release --example compare -- --parties 1,2,4,8,16 --trials 300
-
 # noise split by source (BSK, KSK, rounding, f′) and input-side failure margin
 cargo run --release --example noise_split -- --keys 4 --trials 500   # --dist paper, --params, --scheme
 
@@ -254,7 +251,7 @@ let scheme = SchemeNtru::with_params(&cfg, Params::for_kind(BaseKind::Ntru, Para
 `KeyConfig::upstream` reproduces the C++ code (uniform ternary). `KeyConfig::paper` uses the
 distribution described in the paper (`P(0)=1/2`, `P(±1)=1/4`).
 
-Non-default distributions and the `compare` example are experiments. They change the noise and the
+Non-default distributions are experiments. They change the noise and the
 security level, so they come with no security claim.
 
 ## License
